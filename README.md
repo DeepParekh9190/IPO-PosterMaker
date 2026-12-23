@@ -63,7 +63,8 @@ The mapping in `lib/ipos.ts` and `lib/sources.ts` is deliberately pure so it can
 - Shared `ipos` catalogue in Neon synced automatically from the three IPO platforms (`lib/ipo-sync.ts`, `/api/cron/sync`).
 - Tenant-isolated client master (`clients`) with single add and CSV import (PAN/UPI validation, duplicate detection, sample CSV download).
 - Bidding workspace (`bids`): single bid entry, bulk bid CSV upload/download, lot-size validation, cut-off price support.
-- One-click **ASBA / application PDF** generation (`lib/asba-pdf.ts`, `asba_documents`) scoped to the tenant.
+- **Official NSE & BSE IPO forms** (`lib/offer-docs.ts`): fetches DRHP, RHP, Final Prospectus, Abridged Prospectus/Advertisement and Basis of Allotment PDFs from NSE's `corporates/offerdocs` and BSE's `Pubissues_IPODRHP_par_ng` feeds, matches them to each IPO by company name, stores the allowlisted links in `ipos.offer_documents`, and exposes them for download in `/portal`.
+- One-click **pre-filled broker ASBA / application PDF** generation (`lib/asba-pdf.ts`, `asba_documents`) scoped to the tenant.
 - **UPI intent** links (`upi_mandates`): opens a collect request in the client's own UPI app for approval, with status tracking and re-initiation count. Never collects or stores a UPI PIN; automated mandate initiation requires a licensed PSP / sponsor bank with client consent.
 - `source_health_logs`, `admin_settings` and `audit_logs` tables for health history and platform settings.
 

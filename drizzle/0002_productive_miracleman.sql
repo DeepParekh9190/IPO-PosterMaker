@@ -1,0 +1,1 @@
+ALTER TABLE "ipos" ADD COLUMN "offer_documents" jsonb DEFAULT '[]'::jsonb NOT NULL;

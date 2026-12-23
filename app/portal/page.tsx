@@ -19,11 +19,19 @@ type Client = {
   email: string | null;
 };
 
+type OfferDoc = {
+  exchange: "NSE" | "BSE";
+  type: string;
+  label: string;
+  url: string;
+};
+
 type IpoRow = {
   id: number;
   name: string;
   board: string;
   status: string;
+  offerDocuments?: OfferDoc[];
   minPrice: number | null;
   maxPrice: number | null;
   lotSize: number | null;
@@ -91,6 +99,7 @@ export default function PortalPage() {
     pricePerShare: "",
     cutOff: false,
   });
+  const [docsFor, setDocsFor] = useState<{ ipoId: number; ipoName: string; documents: OfferDoc[] } | null>(null);
 
   const loadData = useCallback(async () => {
     const [c, i, b] = await Promise.all([
@@ -265,6 +274,22 @@ export default function PortalPage() {
     } finally {
       setBusy("");
       e.target.value = "";
+    }
+  }
+
+  async function showOfficialForms(ipoId: number, ipoName: string) {
+    setMessage("");
+    setError("");
+    try {
+      const res = await fetch(`/api/portal/documents?ipoId=${ipoId}`, { cache: "no-store" });
+      const data = (await res.json()) as { documents?: OfferDoc[]; error?: string };
+      if (!res.ok) {
+        setError(data.error || "Could not load official forms");
+        return;
+      }
+      setDocsFor({ ipoId, ipoName, documents: data.documents ?? [] });
+    } catch {
+      setError("Could not reach the server");
     }
   }
 
@@ -505,6 +530,9 @@ export default function PortalPage() {
                       >
                         {b.mandate ? `UPI (${b.mandate.reinitCount + 1})` : "UPI intent"}
                       </button>
+                      <button className="btn ghost small-btn" onClick={() => showOfficialForms(b.ipoId, b.ipoName)}>
+                        Official forms
+                      </button>
                     </div>
                   </td>
                 </tr>
@@ -532,7 +560,7 @@ export default function PortalPage() {
         <div className="admin-table-wrap">
           <table className="admin-table">
             <thead>
-              <tr><th>Company</th><th>Board</th><th>Price band</th><th>Lot</th>{session.tenant.showGmp && <th>GMP</th>}<th>Open → Close</th><th>Source</th></tr>
+              <tr><th>Company</th><th>Board</th><th>Price band</th><th>Lot</th>{session.tenant.showGmp && <th>GMP</th>}<th>Open → Close</th><th>Official forms</th><th>Source</th></tr>
             </thead>
             <tbody>
               {ipos.map((i) => (
@@ -543,16 +571,49 @@ export default function PortalPage() {
                   <td>{i.lotSize ?? "-"}</td>
                   {session.tenant.showGmp && <td>{i.gmp != null ? `₹${i.gmp}` : "-"}</td>}
                   <td>{i.openDate || "-"} → {i.closeDate || "-"}</td>
+                  <td>
+                    {(i.offerDocuments ?? []).length > 0 ? (
+                      <button className="link-btn" onClick={() => showOfficialForms(i.id, i.name)}>
+                        {i.offerDocuments!.length} PDFs (NSE/BSE)
+                      </button>
+                    ) : (
+                      "-"
+                    )}
+                  </td>
                   <td>{i.source}</td>
                 </tr>
               ))}
               {ipos.length === 0 && (
-                <tr><td colSpan={7} className="admin-detail">No active IPOs synced yet.</td></tr>
+                <tr><td colSpan={8} className="admin-detail">No active IPOs synced yet.</td></tr>
               )}
             </tbody>
           </table>
         </div>
       </section>
+
+      {docsFor && (
+        <section className="admin-card">
+          <div className="admin-section-head">
+            <div>
+              <span className="editor-label">Official exchange offer documents · fetched from NSE &amp; BSE</span>
+              <h2>{docsFor.ipoName}</h2>
+            </div>
+            <button className="btn ghost" onClick={() => setDocsFor(null)}>Close</button>
+          </div>
+          {docsFor.documents.length === 0 ? (
+            <p className="note">No official NSE/BSE PDFs matched this IPO yet. Re-run the sync to refresh documents.</p>
+          ) : (
+            <div className="official-docs">
+              {docsFor.documents.map((doc) => (
+                <a key={doc.url} className="btn ghost official-doc" href={doc.url} target="_blank" rel="noopener noreferrer">
+                  <span className="tag">{doc.exchange}</span>
+                  {doc.label} ↗
+                </a>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
     </main>
   );
 }

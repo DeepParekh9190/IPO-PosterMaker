@@ -17,7 +17,8 @@ export async function GET(request: Request) {
     .where(and(eq(ipos.published, true), isNotNull(ipos.lastSyncedAt)))
     .orderBy(desc(ipos.createdAt))
     .limit(200);
+  const filtered = onlyActive ? rows.filter((r) => r.status === "live" || r.status === "open") : rows;
   return NextResponse.json({
-    ipos: onlyActive ? rows.filter((r) => r.status === "live" || r.status === "open") : rows,
+    ipos: filtered.map((r) => ({ ...r, offerDocuments: r.offerDocuments ?? [] })),
   });
 }

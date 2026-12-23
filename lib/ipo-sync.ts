@@ -3,6 +3,7 @@ import { getDb, isDbConfigured } from "./db.ts";
 import { parsePriceBand, type Ipo, type SourceKey } from "./ipos.ts";
 import { formattedDateToIso } from "./sources.ts";
 import { ipos, sourceHealthLogs } from "./schema.ts";
+import { syncOfferDocsToDb } from "./offer-docs.ts";
 import type { FeedState } from "./feed.ts";
 
 const isoOrNull = (formatted: string) => formattedDateToIso(formatted);
@@ -34,9 +35,11 @@ export function toIpoRow(ipo: Ipo) {
 }
 
 /** Upserts the merged platform feed into Neon's shared `ipos` catalogue. */
-export async function syncIposToDb(feed: FeedState): Promise<{ upserted: number; skippedLocked: number }> {
+export async function syncIposToDb(
+  feed: FeedState,
+): Promise<{ upserted: number; skippedLocked: number; officialDocs: number }> {
   const db = getDb();
-  if (!db) return { upserted: 0, skippedLocked: 0 };
+  if (!db) return { upserted: 0, skippedLocked: 0, officialDocs: 0 };
 
   const existing = await db.select().from(ipos);
   const bySourceId = new Map(existing.map((r) => [`${r.source}:${r.externalId}`, { id: r.id, locked: r.locked }]));
@@ -95,7 +98,14 @@ export async function syncIposToDb(feed: FeedState): Promise<{ upserted: number;
     })),
   );
 
-  return { upserted, skippedLocked };
+  let officialDocs = 0;
+  try {
+    officialDocs = (await syncOfferDocsToDb()).documents;
+  } catch {
+    // NSE/BSE document feeds are best-effort; catalogue sync still succeeds
+  }
+
+  return { upserted, skippedLocked, officialDocs };
 }
 
 export async function getActiveIposFromDb(limit = 100) {

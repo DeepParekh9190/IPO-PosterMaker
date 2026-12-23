@@ -12,6 +12,13 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+export type OfferDocument = {
+  exchange: "NSE" | "BSE";
+  type: "DRHP" | "RHP" | "Prospectus" | "Advertisement" | "Abridged Prospectus" | "Allotment";
+  label: string;
+  url: string;
+};
+
 /** Shared IPO catalogue (existing table, kept compatible with the previous Drizzle history). */
 export const ipos = pgTable(
   "ipos",
@@ -41,6 +48,7 @@ export const ipos = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
     allotmentUrl: text("allotment_url"),
+    offerDocuments: jsonb("offer_documents").$type<OfferDocument[]>().notNull().default([]),
   },
   (t) => [
     uniqueIndex("ipos_source_external_idx").on(t.source, t.externalId),
