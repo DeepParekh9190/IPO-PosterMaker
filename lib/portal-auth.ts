@@ -7,7 +7,13 @@ export const PORTAL_COOKIE = "ipo_portal";
 const SESSION_DAYS = 7;
 
 function secret(): string {
-  return process.env.SESSION_SECRET?.trim() || process.env.ADMIN_SECRET?.trim() || process.env.ADMIN_PASSWORD?.trim() || "dev-only-ipo-studio-secret";
+  return (
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.ADMIN_SESSION_SECRET?.trim() ||
+    process.env.ADMIN_SECRET?.trim() ||
+    process.env.ADMIN_PASSWORD?.trim() ||
+    "dev-only-ipo-studio-secret"
+  );
 }
 
 export function hashPassword(password: string): string {
