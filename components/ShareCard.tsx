@@ -1319,12 +1319,13 @@ function loadImage(src: string | null): Promise<HTMLImageElement | null> {
   });
 }
 
-export function ShareCard({ ipo }: { ipo: Ipo }) {
+export function ShareCard({ ipo, showGmp = true }: { ipo: Ipo; showGmp?: boolean }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [prefs, setPrefs] = useState<Prefs>(loadPrefs);
   const [customLogo, setCustomLogo] = useState<string | null>(null);
   const [brandLogo, setBrandLogo] = useState<string | null>(null);
   const [flash, setFlash] = useState("");
+  const effectivePrefs: Prefs = { ...prefs, showGmp: prefs.showGmp && showGmp };
   const L = layout(prefs.size);
   const landscape = L.W > L.H;
 
@@ -1340,19 +1341,19 @@ export function ShareCard({ ipo }: { ipo: Ipo }) {
     let cancelled = false;
     const ctx = canvasRef.current?.getContext("2d");
     if (!ctx) return;
-    draw(ctx, ipo, null, null, prefs);
+    draw(ctx, ipo, null, null, effectivePrefs);
 
     Promise.all([loadImage(customLogo ?? ipo.logo), loadImage(brandLogo)]).then(([logo, brand]) => {
       if (cancelled) return;
       const cutLogo = logo && prefs.removeLogoBg ? cutBackground(logo, prefs.logoBgTol) : logo;
       const cutBrand = brand && prefs.removeBrandBg ? cutBackground(brand, prefs.brandBgTol) : brand;
-      if (!cancelled) draw(ctx, ipo, cutLogo, cutBrand, prefs);
+      if (!cancelled) draw(ctx, ipo, cutLogo, cutBrand, effectivePrefs);
     });
 
     return () => {
       cancelled = true;
     };
-  }, [ipo, prefs, customLogo, brandLogo]);
+  }, [ipo, prefs, showGmp, customLogo, brandLogo]);
 
   function update(patch: Partial<Prefs>) {
     setPrefs((prev) => ({ ...prev, ...patch }));
@@ -1676,9 +1677,14 @@ export function ShareCard({ ipo }: { ipo: Ipo }) {
         <div className="editor-block wide">
           <span className="editor-label">Show</span>
           <div className="checks">
-            <label>
-              <input type="checkbox" checked={prefs.showGmp} onChange={(e) => update({ showGmp: e.target.checked })} />
-              GMP
+            <label className={showGmp ? "" : "off"}>
+              <input
+                type="checkbox"
+                checked={effectivePrefs.showGmp}
+                disabled={!showGmp}
+                onChange={(e) => update({ showGmp: e.target.checked })}
+              />
+              GMP{!showGmp ? " (hidden by admin)" : ""}
             </label>
             <label>
               <input type="checkbox" checked={prefs.showStats} onChange={(e) => update({ showStats: e.target.checked })} />

@@ -1,9 +1,17 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ShareCard } from "@/components/ShareCard";
 import { copyText, templates } from "@/lib/copy";
-import { initials, type Ipo } from "@/lib/ipos";
+import { initials, type Ipo, type SourceKey } from "@/lib/ipos";
+
+type Report = {
+  source: SourceKey;
+  ok: boolean;
+  count: number;
+  active: number;
+  error?: string;
+};
 
 const STATUSES = [
   { key: "all", label: "All" },
@@ -32,31 +40,104 @@ export default function Page() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [showGmp, setShowGmp] = useState(true);
+  const [healthy, setHealthy] = useState(true);
+  const [fallbackUsed, setFallbackUsed] = useState(false);
+  const [activeSource, setActiveSource] = useState<SourceKey | null>(null);
+  const [activeCount, setActiveCount] = useState(0);
+  const [reports, setReports] = useState<Report[]>([]);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const retries = useRef(0);
 
-  async function load(fresh = false) {
-    if (fresh) {
-      setRefreshing(true);
-    } else {
-      setLoading(true);
-    }
+  const load = useCallback(async (fresh = false) => {
+    if (fresh) setRefreshing(true);
     setError("");
     try {
-      // ?fresh busts the browser cache; the route also skips its 5-min upstream cache
+      // ?fresh busts the browser cache; the route re-checks every platform and fills gaps
       const res = await fetch(`/api/ipos${fresh ? `?fresh=${Date.now()}` : ""}`, { cache: "no-store" });
       if (!res.ok) throw new Error(String(res.status));
-      const data: { ipos: Ipo[] } = await res.json();
+      const data: {
+        ipos: Ipo[];
+        healthy?: boolean;
+        fallbackUsed?: boolean;
+        activeSource?: SourceKey | null;
+        activeCount?: number;
+        reports?: Report[];
+        error?: string;
+        settings?: { showGmp: boolean };
+      } = await res.json();
       setIpos(data.ipos);
+      setHealthy(data.healthy ?? true);
+      setFallbackUsed(data.fallbackUsed ?? false);
+      setActiveSource(data.activeSource ?? null);
+      setActiveCount(data.activeCount ?? 0);
+      setReports(data.reports ?? []);
+      if (data.settings) setShowGmp(data.settings.showGmp);
+      if (data.ipos.length === 0) {
+        retries.current += 1;
+        setError(data.error || "No IPOs available from any platform right now.");
+      } else {
+        retries.current = 0;
+      }
     } catch {
-      setError("Couldn't load IPOs. Try again in a minute.");
+      retries.current += 1;
+      setError("Couldn't load IPOs. Automatic fallback will retry shortly.");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }
+  }, []);
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  // Automatic health check: re-verify displayed IPOs against all platforms.
+  useEffect(() => {
+    const verify = () => {
+      retries.current = 0;
+      void load(false);
+    };
+    const timer = setInterval(verify, 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") verify();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [load]);
+
+  useEffect(() => {
+    if (loading || retries.current >= 5) return;
+    if (ipos.length === 0 || (activeCount > 0 && !ipos.some((i) => i.status === "live"))) {
+      const timer = setTimeout(() => void load(true), 4000);
+      return () => clearTimeout(timer);
+    }
+  }, [ipos, activeCount, loading, load]);
+
+  // Keep the client GMP setting in sync with the admin toggle without a reload.
+  useEffect(() => {
+    const poll = async () => {
+      try {
+        const res = await fetch("/api/settings", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as { showGmp?: boolean };
+        if (typeof data.showGmp === "boolean") setShowGmp(data.showGmp);
+      } catch {
+        // keep last known setting
+      }
+    };
+    const timer = setInterval(poll, 30_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void poll();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   useEffect(() => {
@@ -107,11 +188,17 @@ export default function Page() {
                 {count("live")} open now
               </p>
             )}
+            <a className="btn ghost header-refresh" href="/portal" title="Broker portal">
+              Portal
+            </a>
+            <a className="btn ghost header-refresh" href="/admin" title="Admin panel">
+              Admin
+            </a>
             <button
               className="btn ghost header-refresh"
               onClick={() => load(true)}
               disabled={refreshing || loading}
-              title="Fetch fresh IPO data"
+              title="Verify all platforms and refresh IPO data"
             >
               {refreshing ? "Refreshing…" : "Refresh"}
             </button>
@@ -124,10 +211,24 @@ export default function Page() {
           <p className="eyebrow">Live IPO data · share-ready cards</p>
           <h1>Share IPOs, beautifully.</h1>
           <p className="hero-copy">
-            Price bands, GMP and dates for every open, upcoming and closed issue. Copy the details
-            straight into WhatsApp, or make a pastel card with the company logo and download it.
+            Price bands{showGmp ? ", GMP" : ""} and dates for every open, upcoming and closed issue.
+            Copy the details straight into WhatsApp, or make a pastel card with the company logo and
+            download it.
           </p>
         </section>
+
+        {fallbackUsed && (
+          <p className="health-banner">
+            Automatic source check: {activeSource ? `showing data from ${activeSource}` : "fallback platform active"}
+            {!healthy ? " · some platforms were unreachable, retrying automatically" : ""}
+            {reports.length > 0 && (
+              <span className="health-details">
+                {" "}
+                ({reports.map((r) => `${r.source}: ${r.ok ? `${r.count} IPOs` : "offline"}`).join(" · ")})
+              </span>
+            )}
+          </p>
+        )}
 
         <section className="filters" aria-label="Filters">
           <div className="filter-row" role="group" aria-label="Status">
@@ -166,20 +267,27 @@ export default function Page() {
               <div className="ipo-top">
                 <span className="ipo-logo">
                   <span>{initials(ipo.name)}</span>
-                  <img
-                    src={ipo.logo}
-                    alt=""
-                    loading="lazy"
-                    onError={(e) => {
-                      e.currentTarget.style.display = "none";
-                    }}
-                  />
+                  {ipo.logo && (
+                    <img
+                      src={ipo.logo}
+                      alt=""
+                      loading="lazy"
+                      onError={(e) => {
+                        e.currentTarget.style.display = "none";
+                      }}
+                    />
+                  )}
                 </span>
                 <div className="ipo-heading">
                   <h2 className="ipo-name">{ipo.name}</h2>
                   <p className="ipo-sub">
                     <span className="tag">{ipo.board}</span>
                     <span className={`tag ${ipo.status}`}>{ipo.status === "live" ? "open" : ipo.status}</span>
+                    {ipo.sources && ipo.sources.length > 1 && (
+                      <span className="tag source" title="Verified across platforms">
+                        verified
+                      </span>
+                    )}
                   </p>
                 </div>
               </div>
@@ -189,13 +297,15 @@ export default function Page() {
                   <dt>Price band</dt>
                   <dd>{ipo.priceBand}</dd>
                 </div>
-                <div className="stat accent">
-                  <dt>GMP</dt>
-                  <dd className={ipo.gmp != null && ipo.gmp < 0 ? "neg" : ""}>
-                    {ipo.gmp != null ? `${ipo.gmp > 0 ? "+" : ""}₹${ipo.gmp}` : "-"}
-                    {ipo.gmpPercent && <small> ({ipo.gmpPercent})</small>}
-                  </dd>
-                </div>
+                {showGmp && (
+                  <div className="stat accent">
+                    <dt>GMP</dt>
+                    <dd className={ipo.gmp != null && ipo.gmp < 0 ? "neg" : ""}>
+                      {ipo.gmp != null ? `${ipo.gmp > 0 ? "+" : ""}₹${ipo.gmp}` : "-"}
+                      {ipo.gmpPercent && <small> ({ipo.gmpPercent})</small>}
+                    </dd>
+                  </div>
+                )}
                 <div className="stat">
                   <dt>Lot size</dt>
                   <dd>{ipo.lot ? `${ipo.lot} shares` : "-"}</dd>
@@ -223,7 +333,7 @@ export default function Page() {
                   {menuFor === ipo.id && (
                     <div className="menu" role="menu">
                       {templates.map((t) => (
-                        <button key={t.key} onClick={() => copy(ipo, t.key, t.build(ipo))}>
+                        <button key={t.key} onClick={() => copy(ipo, t.key, t.build(ipo, showGmp))}>
                           {t.label}
                         </button>
                       ))}
@@ -244,7 +354,7 @@ export default function Page() {
 
       <footer className="site-footer">
         <div className="shell footer-inner">
-          <p>GMP is unofficial and not investment advice.</p>
+          {showGmp && <p>GMP is unofficial and not investment advice.</p>}
           <p>Cards are generated in your browser, so nothing gets uploaded.</p>
           <p>Designed by DEEP PAREKH</p>
         </div>
@@ -265,8 +375,8 @@ export default function Page() {
               ×
             </button>
             <h3>{imageIpo.name}</h3>
-            <ShareCard ipo={imageIpo} />
-            <p className="note">GMP is unofficial, not investment advice.</p>
+            <ShareCard ipo={imageIpo} showGmp={showGmp} />
+            <p className="note">{showGmp ? "GMP is unofficial, not investment advice." : "Not investment advice."}</p>
           </div>
         )}
       </dialog>

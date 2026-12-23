@@ -1,3 +1,5 @@
+export type SourceKey = "ipopremium" | "ipowatch" | "nse";
+
 export type RawIpo = {
   id: number;
   name: string;
@@ -34,17 +36,68 @@ export type Ipo = {
   logo: string;
   slug: string;
   sourceUrl: string;
+  /** Origin platform and its id, used by the logo proxy and the admin panel. */
+  source?: SourceKey;
+  externalId?: string;
+  sources?: SourceKey[];
+  /** Upstream logo URL, only ever proxied through allowlisted hosts. */
+  logoSource?: string | null;
 };
 
+export const SOURCE_ORDER: SourceKey[] = ["ipopremium", "ipowatch", "nse"];
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_INDEX: Record<string, number> = Object.fromEntries(MONTHS.map((m, i) => [m.toLowerCase(), i + 1]));
 
-const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+export const inr = (n: number) => `₹${n.toLocaleString("en-IN")}`;
 
-function fmtDate(value: string | null): string {
+export function fmtDate(value: string | null | undefined): string {
   if (!value) return "-";
-  const [y, m, d] = value.split("-").map(Number);
-  if (!y || !m || !d || m > 12) return "-";
+  const iso = toIsoDate(value);
+  if (!iso) return "-";
+  const [y, m, d] = iso.split("-").map(Number);
   return `${d} ${MONTHS[m - 1]} ${y}`;
+}
+
+/** Converts "22 Dec 2026", "2026-12-28T00:00:00", "22-Dec-2026" to YYYY-MM-DD. */
+export function toIsoDate(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(trimmed);
+  if (iso) return `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`;
+  const dmy = /^(\d{1,2})[\s-]+([A-Za-z]{3,9})[\s-]+(\d{4})$/.exec(trimmed);
+  if (dmy) {
+    const month = MONTH_INDEX[dmy[2].slice(0, 3).toLowerCase()];
+    if (!month) return null;
+    return `${dmy[3]}-${String(month).padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
+  }
+  const ymd = /^(\d{4})[\s-]+([A-Za-z]{3,9})[\s-]+(\d{1,2})$/.exec(trimmed);
+  if (ymd) {
+    const month = MONTH_INDEX[ymd[2].slice(0, 3).toLowerCase()];
+    if (!month) return null;
+    return `${ymd[1]}-${String(month).padStart(2, "0")}-${ymd[3].padStart(2, "0")}`;
+  }
+  return null;
+}
+
+/** Extracts min/max price from "Rs.102 to Rs.108", "₹660.00 - ₹693.00", or bare numbers. */
+export function parsePriceBand(value: string | null | undefined): { min: number | null; max: number | null } {
+  if (!value) return { min: null, max: null };
+  const nums = value
+    .replace(/[<>]?rs\.?/gi, " ")
+    .match(/\d+(?:\.\d+)?/g)
+    ?.map(Number)
+    .filter((n) => Number.isFinite(n) && n > 0);
+  if (!nums || nums.length === 0) return { min: null, max: null };
+  const min = Math.min(...nums.slice(0, 2));
+  const max = Math.max(...nums.slice(0, 2));
+  return { min, max };
+}
+
+export function priceBandText(min: number | null, max: number | null): string {
+  if (min && max) return min === max ? inr(min) : `${inr(min)} – ${inr(max)}`;
+  if (max) return inr(max);
+  return "TBA";
 }
 
 export function normalize(raw: RawIpo): Ipo {
@@ -55,14 +108,15 @@ export function normalize(raw: RawIpo): Ipo {
   const crores = Number(raw.issue_size);
   const gmp = typeof raw.premium === "number" ? raw.premium : null;
   const status = (raw.current_status || "unknown").toLowerCase();
+  const id = raw.id;
 
   return {
-    id: raw.id,
+    id,
     name: raw.name.replace(/\s*\((?:BSE |NSE )?(?:MAINBOARD|SME)\)\s*$/i, "").trim(),
     board: raw.is_new_sme || /\([^)]*SME\)\s*$/i.test(raw.name) ? "SME" : "MAINBOARD",
     // upstream says "open"; the UI filter/card keys use "live"
     status: status === "open" ? "live" : status,
-    priceBand: min && max ? (min === max ? inr(min) : `${inr(min)} – ${inr(max)}`) : "TBA",
+    priceBand: priceBandText(min, max),
     lot: raw.lot_size && raw.lot_size > 0 ? raw.lot_size : null,
     minInvestment: raw.lot_size && max ? inr(raw.lot_size * max) : "-",
     gmp,
@@ -75,22 +129,43 @@ export function normalize(raw: RawIpo): Ipo {
     close: fmtDate(raw.close),
     allotment: fmtDate(raw.allotment_date),
     listing: fmtDate(raw.listing_date),
-    logo: `/api/logo/${raw.id}`,
-    slug: raw.slug || String(raw.id),
+    logo: `/api/logo/${id}`,
+    slug: raw.slug || String(id),
     sourceUrl: "https://www.ipopremium.in",
+    source: "ipopremium",
+    externalId: String(id),
+    sources: ["ipopremium"],
+    logoSource: raw.icon_url || logoUrl(id),
   };
 }
 
-export async function fetchIpos(fresh = false): Promise<Ipo[]> {
-  const res = await fetch("https://www.ipopremium.in/api/ipo/list", {
-    headers: { accept: "application/json", "user-agent": "Mozilla/5.0 (compatible; ipo-share/1.0)" },
-    // The upstream is undocumented; cache 5 min so page views never hammer it.
-    // Manual refresh (fresh) skips the cache so a recovery is visible immediately.
-    next: { revalidate: fresh ? 0 : 300 },
-  });
-  if (!res.ok) throw new Error(`upstream ${res.status}`);
-  const json = (await res.json()) as { data?: RawIpo[] };
-  return (json.data ?? []).map(normalize);
+/** Stable positive integer id derived from a non-ipopremium source token. */
+export function sourceId(source: SourceKey, externalId: string): number {
+  let hash = 2166136261;
+  const input = `${source}:${externalId}`;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return 1_000_000_000 + (hash >>> 0) % 900_000_000;
+}
+
+export function logoToken(source: SourceKey, externalId: string): string {
+  return `${source}:${encodeURIComponent(externalId)}`;
+}
+
+export function parseLogoToken(token: string): { source: SourceKey; externalId: string } | null {
+  const colon = token.indexOf(":");
+  if (colon === -1) {
+    return /^\d+$/.test(token) ? { source: "ipopremium", externalId: token } : null;
+  }
+  const source = token.slice(0, colon) as SourceKey;
+  if (!SOURCE_ORDER.includes(source)) return null;
+  try {
+    return { source, externalId: decodeURIComponent(token.slice(colon + 1)) };
+  } catch {
+    return null;
+  }
 }
 
 export function logoUrl(id: number): string {

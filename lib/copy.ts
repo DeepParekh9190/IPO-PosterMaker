@@ -1,29 +1,34 @@
-import type { Ipo } from "./ipos";
+import type { Ipo } from "./ipos.ts";
 
 const DISCLAIMER = "GMP is unofficial. Not investment advice.";
+
+const gmpText = (ipo: Ipo) =>
+  ipo.gmp != null
+    ? `${ipo.gmp > 0 ? "+" : ""}₹${ipo.gmp}${ipo.gmpPercent ? ` (${ipo.gmpPercent})` : ""}`
+    : "-";
 
 export const templates = [
   {
     key: "whatsapp",
     label: "WhatsApp chat",
-    build: (ipo: Ipo) =>
+    build: (ipo: Ipo, showGmp = true) =>
       [
         `🚀 ${ipo.name} IPO`,
         "",
         `💰 Price: ${ipo.priceBand}`,
         `📦 Lot: ${ipo.lot ?? "-"} shares (${ipo.minInvestment})`,
-        `📈 GMP: ${ipo.gmp != null ? `+₹${ipo.gmp} (${ipo.gmpPercent})` : "-"}`,
+        ...(showGmp ? [`📈 GMP: ${gmpText(ipo)}`] : []),
         `🗓 ${ipo.open} → ${ipo.close}`,
         `✅ Allotment: ${ipo.allotment}`,
         `📊 Listing: ${ipo.listing}`,
         "",
-        DISCLAIMER,
+        showGmp ? DISCLAIMER : "Not investment advice.",
       ].join("\n"),
   },
   {
     key: "community",
     label: "WhatsApp community",
-    build: (ipo: Ipo) =>
+    build: (ipo: Ipo, showGmp = true) =>
       [
         `📢 ${ipo.name} IPO`,
         ipo.board === "SME" ? "SME · High risk" : "Mainboard",
@@ -32,23 +37,23 @@ export const templates = [
         `• Lot size: ${ipo.lot ?? "-"} shares`,
         `• Minimum investment: ${ipo.minInvestment}`,
         `• Issue size: ${ipo.issueSize}`,
-        `• GMP: ${ipo.gmp != null ? `+₹${ipo.gmp} (${ipo.gmpPercent})` : "-"}`,
+        ...(showGmp ? [`• GMP: ${gmpText(ipo)}`] : []),
         `• Open / Close: ${ipo.open} → ${ipo.close}`,
         `• Allotment: ${ipo.allotment}`,
         `• Listing: ${ipo.listing}`,
         "",
-        `${DISCLAIMER} Apply at your own risk.`,
+        showGmp ? `${DISCLAIMER} Apply at your own risk.` : "Apply at your own risk.",
         "#IPO #IPOAlert",
       ].join("\n"),
   },
   {
     key: "x",
     label: "X / Twitter",
-    build: (ipo: Ipo) =>
+    build: (ipo: Ipo, showGmp = true) =>
       [
         `${ipo.name} IPO`,
         `${ipo.priceBand} | Lot ${ipo.lot ?? "-"} | Min ${ipo.minInvestment}`,
-        `GMP ${ipo.gmp != null ? `+₹${ipo.gmp} (${ipo.gmpPercent})` : "-"}`,
+        ...(showGmp ? [`GMP ${gmpText(ipo)}`] : []),
         `Open ${ipo.open} → ${ipo.close} | Lists ${ipo.listing}`,
         "",
         "Not investment advice.",

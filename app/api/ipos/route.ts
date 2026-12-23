@@ -1,20 +1,47 @@
 import { NextResponse } from "next/server";
-import { fetchIpos } from "@/lib/ipos";
+import { getIpoFeed } from "@/lib/feed";
+import { getSettings } from "@/lib/settings";
+import { syncIposToDb } from "@/lib/ipo-sync";
+
+export const dynamic = "force-dynamic";
+
+let lastDbSyncAt = 0;
 
 export async function GET(request: Request) {
-  const fresh = new URL(request.url).searchParams.has("fresh");
+  const params = new URL(request.url).searchParams;
+  const fresh = params.has("fresh") && params.get("fresh") !== "0";
+  const reset = params.get("reset") === "1";
+
   try {
-    const ipos = await fetchIpos(fresh);
+    const feed = await getIpoFeed({ fresh, reset });
+    const settings = await getSettings();
+    let dbSynced = false;
+    if (fresh || reset || Date.now() - lastDbSyncAt > 60_000) {
+      try {
+        await syncIposToDb(feed);
+        lastDbSyncAt = Date.now();
+        dbSynced = true;
+      } catch {
+        // Neon outage must never stop the public feed; in-memory cache still serves IPOs
+      }
+    }
     return NextResponse.json(
-      { ipos, fetchedAt: new Date().toISOString() },
       {
-        headers: {
-          "cache-control": fresh ? "no-store" : "public, s-maxage=300, stale-while-revalidate=3600",
-        },
+        ipos: feed.ipos,
+        fetchedAt: feed.fetchedAt,
+        checkedAt: feed.checkedAt,
+        healthy: feed.healthy,
+        fallbackUsed: feed.fallbackUsed,
+        activeSource: feed.activeSource,
+        activeCount: feed.activeCount,
+        reports: feed.reports,
+        error: feed.error,
+        settings,
+        dbSynced,
       },
+      { headers: { "cache-control": "no-store" } },
     );
   } catch {
-    // shortcut: no persistent stale copy; add a file/KV snapshot if uptime matters.
     return NextResponse.json({ error: "Upstream unavailable" }, { status: 502 });
   }
 }
